@@ -1,4 +1,7 @@
 {
+  "Status checks": "Vérification du statut",
+  "{0} · background": "{0} · en arrière-plan",
+  "Every {0} min": "Toutes les {0} min",
   "Choose the activity Veybot should run. Settings unrelated to that module stay visible but disabled.": "Choisissez l’activité de Veybot. Les paramètres sans rapport avec ce module restent visibles, mais désactivés.",
   "Choose the Gate for ordinary Gate combat. Switching modules preserves your last Gate choice.": "Choisissez le portail pour les combats ordinaires. Un changement de module conserve votre dernier portail sélectionné.",
   "Choose the Dungeon whose configured targets may be attacked.": "Choisissez le donjon dont les cibles configurées peuvent être attaquées.",
@@ -1075,7 +1078,7 @@
   "User Logs": "Journaux utilisateur",
   "Uses Solo season entry tokens to find or resume a match. Server Auto Play is the default. Configured rotations use your separate PvP skill policies; ordinary Stamina, healing, Mana, and Progression rules do not apply. Paid token refills and reward claims remain manual.": "Utilise les jetons de saison solo pour trouver ou reprendre un match. Le jeu automatique du serveur est utilisé par défaut. Les rotations configurées utilisent vos règles de compétences PvP distinctes ; les règles habituelles d’endurance, de soins, de mana et de progression ne s’appliquent pas. Les recharges payantes de jetons et les récompenses restent manuelles.",
   "Uses the selected multiplier as the normal-hit fallback. An explicitly allowed class ability may replace it when its learned x1-based estimate fits the remaining target and its Mana/Stamina policy passes. Normal multiplier limits do not authorize class abilities.": "Utilise le multiplicateur sélectionné comme attaque normale de secours. Une compétence de classe explicitement autorisée peut la remplacer si son estimation fondée sur x1 correspond à l’objectif restant et respecte les règles de mana et d’endurance. Les limites des multiplicateurs normaux n’autorisent pas les compétences de classe.",
-  "v2.5.6": "v2.5.6",
+  "v2.5.7": "v2.5.7",
   "Verify combat results": "Vérifier les résultats du combat",
   "Veybot": "Veybot",
   "View {0} description": "Voir la description de {0}",

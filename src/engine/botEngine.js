@@ -450,7 +450,6 @@ class BotEngine extends EventEmitter {
     const solo=this.soloPvpService?.getStatus?.();
     const protectedState=Boolean(this.pendingMutation||this.progressionLootBatchActive||battle?.phaseDuel
       || this.customRunCubeStatus?.()?.pendingJoin
-      || (this.customRunCubeStatus?.()?.commitment && ['joined','live'].includes(this.customRunCubeStatus?.()?.state))
       ||(this.config.general.module==='pvp'&&['battle','loading'].includes(solo?.phase)));
     const next=this.customRun.observe(kind,protectedState);
     if(next)this._applyCustomRunStep(next);

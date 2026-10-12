@@ -275,6 +275,7 @@ const cubePvpSlot = document.getElementById('cubePvpSlot');
 const cubePvpCooldown = document.getElementById('cubePvpCooldown');
 const cubePvpWaitReason = document.getElementById('cubePvpWaitReason');
 const cubePvpLastState = document.getElementById('cubePvpLastState');
+const cubePvpChecks = document.getElementById('cubePvpChecks');
 const btnOpenCubePvpMatch = document.getElementById('btnOpenCubePvpMatch');
 const modalLoadoutInfo = document.getElementById('modalLoadoutInfo');
 const loadoutInfoTitle = document.getElementById('loadoutInfoTitle');

@@ -26,7 +26,11 @@ function renderCubePvpStatus(status = {}) {
     const visible = currentTab === 'home' && (chkCubePvpEnabled?.checked === true || commitment);
     overviewCubePvpPanel.style.display = visible ? '' : 'none';
   }
-  if (cubePvpStatus) cubePvpStatus.textContent = String(status.state || 'idle').replaceAll('_', ' ');
+  const stateLabel = String(status.state || 'idle').replaceAll('_', ' ');
+  if (cubePvpStatus) cubePvpStatus.textContent = status.background === true
+    ? uiText('{0} · background', stateLabel) : stateLabel;
+  if (cubePvpChecks) cubePvpChecks.textContent = status.monitoring === true
+    ? uiText('Every {0} min', Math.max(1, Number(status.recheckMinutes) || 5)) : '—';
   if (cubePvpMatch) cubePvpMatch.textContent = commitment ? `${commitment.nodeName || `Node ${commitment.nodeId}`} · #${commitment.matchNo}` : '—';
   if (cubePvpSlot) cubePvpSlot.textContent = commitment?.slotIndex ? String(commitment.slotIndex) : '—';
   if (cubePvpCooldown) cubePvpCooldown.textContent = Number(status.cooldownRemainingMs) > 0

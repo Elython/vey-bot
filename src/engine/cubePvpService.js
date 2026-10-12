@@ -425,6 +425,11 @@ class CubePvPService extends EventEmitter {
       revision: this.statusRevision,
       commitment,
       pendingJoin: this.pendingJoin ? clone(this.pendingJoin) : null,
+      background: this.running && Boolean(commitment || this.pendingJoin)
+        && !this._joinsAllowed(this.runtimeConfig || this.configManager.getConfig()),
+      monitoring: this.running && (Boolean(commitment || this.pendingJoin)
+        || this._joinsAllowed(this.runtimeConfig || this.configManager.getConfig())),
+      recheckMinutes: Math.max(1, Number(this.runtimeConfig?.cubePvp?.recheckMinutes) || 5),
       cooldownRemainingMs: commitment
         ? Math.max(0, (Number(commitment.joinedAt) + TWO_HOURS_MS) - this.now())
         : waitingCooldownRemainingMs,
@@ -471,20 +476,33 @@ class CubePvPService extends EventEmitter {
     };
   }
 
+  _joinsAllowed(config) {
+    return config.cubePvp?.enabled === true && this._cubeModuleSelected(config);
+  }
+
+  _selectionWait(config) {
+    this.status = {
+      state: config.cubePvp?.enabled === true ? 'waiting_for_cube_module' : 'disabled',
+      lastStateAt: new Date(this.now()).toISOString(),
+      error: null,
+      commitment: null,
+    };
+    return this._publish();
+  }
+
   async start(config = this.configManager.getConfig()) {
     const wasRunning = this.running;
     this.running = true;
     this.runtimeConfig = clone(config);
-    if (config.cubePvp?.enabled !== true || !this._cubeModuleSelected(config)) {
-      if (this.timer) clearTimeout(this.timer);
-      this.timer = null;
-      this.status = {
-        state: config.cubePvp?.enabled === true ? 'waiting_for_cube_module' : 'disabled',
-        lastStateAt: new Date(this.now()).toISOString(),
-        error: null,
-        commitment: this.runtimeCommitment,
-      };
-      return this._publish();
+    if (!this._joinsAllowed(config)) {
+      if (!this.runtimeCommitment && !this.pendingJoin) {
+        if (this.timer) clearTimeout(this.timer);
+        this.timer = null;
+        return this._selectionWait(config);
+      }
+      // A confirmed match runs independently of the selected PvE module.
+      // Keep its watcher and scheduled check, without a fresh scan per step.
+      if (wasRunning && this.timer) return this._publish();
     }
     // A service that was started while another Dungeon was selected remains
     // alive with no timer. Starting it again after Cube becomes active must
@@ -515,6 +533,8 @@ class CubePvPService extends EventEmitter {
 
   _schedule() {
     if (!this.running || this.timer) return;
+    if (!this._joinsAllowed(this.runtimeConfig || this.configManager.getConfig())
+      && !this.runtimeCommitment && !this.pendingJoin) return;
     const minutes = Math.max(1, Number(this.runtimeConfig?.cubePvp?.recheckMinutes) || 5);
     this.timer = setTimeout(() => {
       this.timer = null;
@@ -534,7 +554,11 @@ class CubePvPService extends EventEmitter {
   }
 
   async _tick(config) {
-    if (!this.running || config.cubePvp?.enabled !== true || !this._cubeModuleSelected(config)) return null;
+    if (!this.running) return null;
+    config = this.runtimeConfig || config;
+    if (!this._joinsAllowed(config) && !this.runtimeCommitment && !this.pendingJoin) {
+      return this._selectionWait(config);
+    }
     const overview = await this.getOverview(config, {
       priority: ReadPriority.ACTIVE_MODULE,
       maxAgeMs: 0,
@@ -558,6 +582,11 @@ class CubePvPService extends EventEmitter {
       }
       return reconciliation;
     }
+    // A step can change or Stop can occur while the read above is pending.
+    // Revalidate join permission immediately before beginning a new POST.
+    config = this.runtimeConfig || config;
+    if (!this.running) return null;
+    if (!this._joinsAllowed(config)) return this._selectionWait(config);
     if (!overview.candidate) {
       this.status = {
         ...this._waitingStatus(overview),
@@ -577,23 +606,29 @@ class CubePvPService extends EventEmitter {
       nodeName: node.name,
       matchTitle: match.title,
     };
+    // Protect the run while the POST itself is in flight, not just afterwards.
+    this.pendingJoin = { ...params, joinedAt: this.now(), lastLogId: 0, ambiguous: false };
     let result;
     try {
       result = await this.executor.execute({ action: 'CUBE_PVP_JOIN', params }, { dryRun: config.safety?.dryRun === true });
     } catch (error) {
-      if (!['TIMEOUT', 'REQUEST_FAILED', 'SESSION_DESTROYED'].includes(error?.code)) throw error;
-      this.pendingJoin = { ...params, joinedAt: this.now(), lastLogId: 0, ambiguous: true };
+      if (!['TIMEOUT', 'REQUEST_FAILED', 'SESSION_DESTROYED'].includes(error?.code)) {
+        this.pendingJoin = null;
+        throw error;
+      }
+      this.pendingJoin.ambiguous = true;
       return this._confirmPendingJoin(overview, 'Join response was ambiguous');
     }
     if (result?.dryRun) {
+      this.pendingJoin = null;
       this.status = { state: 'dry_run', lastStateAt: new Date(this.now()).toISOString(), error: null, commitment: null };
       return this._publish();
     }
     if (!result?.success) {
+      this.pendingJoin = null;
       this.status = { state: 'join_rejected', lastStateAt: new Date(this.now()).toISOString(), error: result?.message || 'Join rejected', commitment: null };
       return this._publish();
     }
-    this.pendingJoin = { ...params, joinedAt: this.now(), lastLogId: 0, ambiguous: false };
     return this._confirmPendingJoin(overview, null);
   }
 
