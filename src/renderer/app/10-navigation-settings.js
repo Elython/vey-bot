@@ -264,6 +264,10 @@ menuRefreshMonsterCatalogBtn?.addEventListener('click', async () => {
   }
 });
 
+document.getElementById('btnGateHelp')?.addEventListener('click', () => {
+  showInfoDialog({title:uiText('How to add a Gate or Event'),
+    body:document.getElementById('gateHelpText').textContent.trim()});
+});
 async function renderGatesManager() {
   if (!gatesManagerContent) return;
   gatesManagerContent.innerHTML = ("<div class=\"empty-state\">" + uiText("Loading Gates…") + "</div>");
@@ -310,11 +314,14 @@ menuGatesBtn?.addEventListener('click', async () => {
 btnCloseGates?.addEventListener('click', () => { if (modalGates) modalGates.style.display = 'none'; });
 modalGates?.addEventListener('click', event => { if (event.target === modalGates) modalGates.style.display = 'none'; });
 btnAddGateArea?.addEventListener('click', async () => {
+  const feedback = document.getElementById('gatesManagerFeedback');
+  const showFeedback = text => { if (feedback) feedback.textContent = text; };
   const type = selectNewAreaType?.value === 'event' ? 'event' : 'gate';
   const label = inputNewAreaName?.value.trim() || '';
   const routeId = Math.trunc(Number(inputNewAreaId?.value) || 0);
   const wave = Math.trunc(Number(inputNewAreaWave?.value) || 0);
   if (!label || routeId < 1 || wave < 1) {
+    showFeedback(uiText('Enter a display name, a positive Gate/Event ID and a positive Wave number.'));
     appendLog('ERROR', 'A custom Gate/Event needs a name, positive ID, and positive wave.');
     return;
   }
@@ -324,11 +331,13 @@ btnAddGateArea?.addEventListener('click', async () => {
     const key = `custom_${type}_${slug}_${Date.now().toString(36)}`;
     const entry = { key, label, type, wave, ...(type === 'event' ? { eventId: routeId } : { gateId: routeId }) };
     await applyAreaCatalogChange({ custom: [...(areaCatalogConfig.custom || []), entry], hidden: areaCatalogConfig.hidden || [] });
+    showFeedback(uiText('Area added. You can now select its targets; adding it does not start the bot.'));
     if (inputNewAreaName) inputNewAreaName.value = '';
     if (inputNewAreaId) inputNewAreaId.value = '';
     if (inputNewAreaWave) inputNewAreaWave.value = '';
     await renderGatesManager();
   } catch (error) {
+    showFeedback(error.message);
     appendLog('ERROR', `Could not add Gate/Event: ${error.message}`);
   } finally {
     btnAddGateArea.disabled = false;

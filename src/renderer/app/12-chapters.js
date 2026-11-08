@@ -166,8 +166,30 @@ window.farmSpecificManga = async function (slug) {
   }
 };
 
+let manualFarmRunning = false;
+let manualFarmStopping = false;
+let manualFarmOwnRequest = false;
+function renderManualFarmButton() {
+  if (!btnStartManualFarm) return;
+  btnStartManualFarm.disabled = manualFarmStopping;
+  btnStartManualFarm.classList.toggle('btn-danger', manualFarmRunning);
+  btnStartManualFarm.classList.toggle('btn-primary', !manualFarmRunning);
+  btnStartManualFarm.replaceChildren(createLucideIcon(manualFarmRunning ? 'square' : 'play'),
+    document.createTextNode(uiText(manualFarmStopping ? 'Stopping…' : manualFarmRunning ? 'Stop' : 'Start')));
+}
 if (btnStartManualFarm) {
   btnStartManualFarm.addEventListener('click', async () => {
+    if (manualFarmRunning) {
+      manualFarmStopping = true;
+      renderManualFarmButton();
+      try { await window.botAPI.stopEnergyFarm(); }
+      catch (error) {
+        manualFarmStopping = false;
+        renderManualFarmButton();
+        appendFarmTerminal('error', error.message);
+      }
+      return;
+    }
     const targetManga = selectManualManga?.value || '';
     const chapterCount = Number(inputManualChapterCount?.value);
     if (!targetManga) {
@@ -185,25 +207,41 @@ if (btnStartManualFarm) {
     }
     if (!confirm(uiText("Farm {0} chapter{1} from \"{2}\"? This sends one reaction request per chapter.", chapterCount, chapterCount === 1 ? '' : 's', targetManga))) return;
 
-    btnStartManualFarm.disabled = true;
+    manualFarmRunning = true;
+    manualFarmOwnRequest = true;
+    manualFarmStopping = false;
+    renderManualFarmButton();
     if (workingMangaText) workingMangaText.textContent = targetManga;
-    await saveCurrentFarmSettings();
-    appendFarmTerminal('info', `Starting manual farm for ${chapterCount} chapter${chapterCount === 1 ? '' : 's'}...`);
+    const requestToken = accountRequestToken();
     try {
+    await saveCurrentFarmSettings();
+    if (manualFarmStopping || !isCurrentAccountRequest(requestToken)) return;
+    appendFarmTerminal('info', `Starting manual farm for ${chapterCount} chapter${chapterCount === 1 ? '' : 's'}...`);
       const result = await window.botAPI.startEnergyFarm({ targetManga, chapterCount });
+      if (!isCurrentAccountRequest(requestToken)) return;
       appendFarmTerminal(result?.success ? 'success' : 'warn', result?.message || 'Manual farm finished without a response.');
       if (result?.energy !== undefined && statEnergy) statEnergy.textContent = `${result.energy} / 1000`;
       await loadMangaList();
     } catch (error) {
-      appendFarmTerminal('error', `Manual farm failed: ${error.message}`);
+      if (isCurrentAccountRequest(requestToken)) appendFarmTerminal('error', `Manual farm failed: ${error.message}`);
     } finally {
-      btnStartManualFarm.disabled = false;
+      manualFarmOwnRequest = false;
+      manualFarmRunning = false;
+      manualFarmStopping = false;
+      renderManualFarmButton();
     }
   });
 }
 
 if (window.botAPI.onEnergyProgress) {
   window.botAPI.onEnergyProgress(progress => {
+    if (progress?.type === 'finished') {
+      if (manualFarmOwnRequest) return;
+      manualFarmRunning = false; manualFarmStopping = false; renderManualFarmButton(); return;
+    }
+    if (progress?.type === 'start' && progress?.automatic !== true) {
+      manualFarmRunning = true; renderManualFarmButton();
+    }
     if(progress?.type==='recorded'){
       if(!window.chapterCounterRefreshTimer)window.chapterCounterRefreshTimer=setTimeout(()=>{window.chapterCounterRefreshTimer=null;loadMangaList();},250);
       return;

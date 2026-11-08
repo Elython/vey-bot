@@ -1063,7 +1063,8 @@ class BotEngine extends EventEmitter {
           break;
         }
         try {
-          await this.timingEngine.sleepRandom(1500, 3500, signal);
+          const delay = this.config.safety.errorRetrySeconds * 1000;
+          await this.timingEngine.sleepRandom(delay, delay, signal);
         } catch (sleepError) {
           // Stop/Pause may cancel this error-backoff sleep while execution is
           // already inside the surrounding catch block. Handle that expected
@@ -1319,7 +1320,8 @@ class BotEngine extends EventEmitter {
     if (lastTurn === undefined) {
       return turnState.attackTurn >= Math.max(0, Number(policy.initialWaitTurns) || 0);
     }
-    return turnState.attackTurn - lastTurn >= Math.max(1, Number(policy.reapplyTurns) || 1);
+    const wait = Math.max(role === 'attack' ? 0 : 1, Number(policy.reapplyTurns) || 0);
+    return turnState.attackTurn - lastTurn >= wait;
   }
 
   _captureMutationContext(decision, gameState) {

@@ -351,6 +351,7 @@ async function performLogin(accountName) {
 }
 
 async function handleLogout() {
+  energyFarmEngine?.stopManualBatch();
   if (activeAccount) {
     Logger.logUser(activeAccount, 'Logged out from account');
   }

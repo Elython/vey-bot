@@ -12,8 +12,15 @@ class ChapterFarmer {
     this.http = httpClient;
   }
 
+  static widgetChapterId(html) {
+    const tag = String(html || '').match(/<section\b[^>]*\bid=["']cw-comments["'][^>]*>/i)?.[0];
+    return tag?.match(/\bdata-chapter=["'](\d+)["']/i)?.[1] || null;
+  }
+
   static extractChapterId(html) {
     if (!html || typeof html !== 'string') return null;
+    const widgetId = ChapterFarmer.widgetChapterId(html);
+    if (widgetId) return widgetId;
     const patterns = [
       /formData\.append\(['"]chapterid['"],\s*['"](\d+)['"]\)/i,
       /reacted_chap_(\d+)/i,
@@ -55,10 +62,12 @@ class ChapterFarmer {
     const cookies = await this.http.getCookies();
     const existing = cookies.find(cookie => cookie.name === 'useruid')?.value;
     if (existing) return existing;
-    if (!ChapterFarmer.hasUserUidContract(chapterHtml)) {
+    const widget = ChapterFarmer.widgetChapterId(chapterHtml);
+    if (!widget && !ChapterFarmer.hasUserUidContract(chapterHtml)) {
       throw new Error('Chapter page did not expose the verified useruid reaction contract.');
     }
-    const userId = ChapterFarmer.generateUserUid();
+    const bytes = widget ? crypto.randomBytes(12) : null;
+    const userId = widget ? 'uid-' + [0, 4, 8].map(offset => bytes.readUInt32LE(offset)).join('') : ChapterFarmer.generateUserUid();
     await this.http.setCookie({
       url: 'https://demonicscans.org/',
       name: 'useruid',
@@ -122,16 +131,30 @@ class ChapterFarmer {
         return { success: false, message: `Could not find chapter ID for Chapter ${safeChapter}.` };
       }
 
+      let csrf = null;
+      if (ChapterFarmer.widgetChapterId(response.text)) {
+        const query = new URLSearchParams({chapterid:chapterId, sort:'newest', q:'', offset:'0', focus:'0'});
+        const viewerResponse = await this.http.get('https://demonicscans.org/comments_api.php?' + query, {retries:1});
+        let data;
+        try { data = JSON.parse(viewerResponse.text); } catch { /* Reject an unreadable/challenge response. */ }
+        if (!viewerResponse.ok || data?.ok !== true || typeof data?.viewer?.csrf !== 'string'
+          || !data.viewer.csrf.trim() || data.viewer.csrf.length > 4096) {
+          return {success:false, message:'Could not obtain a fresh chapter reaction token. Check your game login and retry.'};
+        }
+        csrf = data.viewer.csrf;
+      }
       const userId = await this._getOrCreateUserUid(response.text);
       const reactionCode = ChapterFarmer.resolveReactionType(reactionType);
       const requestedDelay = options.delayMs === null || options.delayMs === undefined ? NaN : Number(options.delayMs);
       await this.timing.waitForAction(signal, Number.isFinite(requestedDelay) && requestedDelay >= 0
         ? { minDelayMs: requestedDelay, maxDelayMs: requestedDelay }
         : {});
+      if (signal?.aborted) return {success:false, message:'Chapter reaction cancelled.', code:'ABORTED'};
       const postResponse = await this.http.postMultipart('https://demonicscans.org/postreaction.php', {
         chapterid: chapterId,
         reaction: reactionCode,
         useruid: userId,
+        ...(csrf ? {csrf} : {}),
       }, { retries: 1 });
 
       if (!postResponse.ok) {

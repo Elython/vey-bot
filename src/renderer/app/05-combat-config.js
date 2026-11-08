@@ -163,7 +163,15 @@ function renderUnlockedAbilities(data) {
     [uiText('Min ST'), uiText('Buff/Debuff only: minimum Stamina multiplier of the next damaging attack.')],
     [uiText('Allow'), uiText('Allow this owned ability globally. The monster row must also allow abilities.')],
   ]) {
-    const cell = document.createElement('span'); cell.textContent = label; cell.title = uiText(title); header.append(cell);
+    const cell = document.createElement('span'); cell.textContent = label; cell.title = uiText(title);
+    if (label === uiText('Reuse')) {
+      const help = document.createElement('button'); help.type = 'button'; help.className = 'text-help-button';
+      help.textContent = label;
+      help.title = uiText('Reuse 0 adds no cooldown for Attack abilities: they can be selected again immediately if allowed and affordable. Buffs and Debuffs still apply at most once between damaging attacks to avoid repeating support endlessly. Higher values wait for successful damaging attacks. Max uses, mana, stamina and target rules still apply.');
+      help.addEventListener('click', () => showInfoDialog({title:uiText('Ability reuse'), body:help.title}));
+      cell.replaceChildren(help);
+    }
+    header.append(cell);
   }
   table.append(header);
   let rowCount = 0;
@@ -227,8 +235,8 @@ function renderUnlockedAbilities(data) {
     maxUses.title = uiText('0 means unlimited uses for each enemy.');
     const initialWait = makePolicyInput(savedPolicy.initialWaitTurns ?? 0, 0, 'initial wait attacks');
     initialWait.max = '1000'; initialWait.title = uiText('Successful damaging attacks to wait before the first use on each enemy.');
-    const repeatWait = makePolicyInput(savedPolicy.reapplyTurns ?? (role.value === 'debuff' ? 3 : 1), 1, 'repeat wait attacks');
-    repeatWait.max = '1000'; repeatWait.title = uiText('Successful damaging attacks to wait before this ability can be used again.');
+    const repeatWait = makePolicyInput(savedPolicy.reapplyTurns ?? (role.value === 'debuff' ? 3 : 1), 0, 'repeat wait attacks');
+    repeatWait.max = '1000'; repeatWait.title = uiText('0 removes the Attack ability cooldown. Support abilities remain limited to once between damaging attacks.');
     const minimumNextAttack = document.createElement('select');
     minimumNextAttack.className = 'tree-select combat-ability-minimum';
     minimumNextAttack.setAttribute('aria-label', uiText("{0} minimum next attack Stamina", skill.name));
@@ -248,7 +256,7 @@ function renderUnlockedAbilities(data) {
         role: role.value,
         maxUses: Math.max(0, Math.trunc(Number(maxUses.value) || 0)),
         initialWaitTurns: Math.max(0, Math.trunc(Number(initialWait.value) || 0)),
-        reapplyTurns: Math.max(1, Math.trunc(Number(repeatWait.value) || 1)),
+        reapplyTurns: Math.max(0, Math.trunc(Number(repeatWait.value) || 0)),
         minimumNextAttackStamina: ['buff', 'debuff'].includes(role.value)
           ? Math.max(1, Math.trunc(Number(minimumNextAttack.value) || 1))
           : 0,
@@ -479,18 +487,6 @@ function loadHomeConfiguration(config) {
 
 }
 
-function loadSchedulerConfiguration(config) {
-  const attackIntervals = config.scheduler?.attackIntervals || {};
-  if (inputGateMinDelaySeconds) inputGateMinDelaySeconds.value = ((attackIntervals.gate?.minDelay || 1050) / 1000).toFixed(2);
-  if (inputGateMaxDelaySeconds) inputGateMaxDelaySeconds.value = ((attackIntervals.gate?.maxDelay || 1200) / 1000).toFixed(2);
-  if (inputDungeonMinDelaySeconds) inputDungeonMinDelaySeconds.value = ((attackIntervals.dungeon?.minDelay || 1000) / 1000).toFixed(2);
-  if (inputDungeonMaxDelaySeconds) inputDungeonMaxDelaySeconds.value = ((attackIntervals.dungeon?.maxDelay || 1200) / 1000).toFixed(2);
-  if (inputLootScanIntervalMinutes) inputLootScanIntervalMinutes.value = Math.max(1, Number(config.scheduler?.lootScanIntervalMinutes) || 1);
-  if (inputTargetScanIntervalSeconds) inputTargetScanIntervalSeconds.value = Math.max(1, Number(config.scheduler?.targetScanIntervalSeconds) || 1);
-  savedDryRun = config.safety?.dryRun !== false;
-  if (chkDryRun) chkDryRun.checked = savedDryRun;
-  renderBotModeState();
-}
 
 if (btnSaveConfig) {
   btnSaveConfig.addEventListener('click', async () => {

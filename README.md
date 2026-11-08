@@ -122,8 +122,24 @@ Portable account exports include account-owned configuration, history, and remem
 
 ```bash
 npm ci
+npm run setup
 npm start
 ```
+
+`npm run setup` installs the Electron executable for your current computer.
+It tries GitHub first, then the mirror documented by Electron if that fails.
+Both attempts keep the official version-specific checksum verification enabled
+and have a two-minute timeout. A valid installed runtime is reused offline.
+`npm start` also performs this check automatically, so setup is optional.
+
+If both downloads fail, check your internet/VPN/proxy and rerun `npm run setup`.
+Do not delete your project or account data. Reinstalling dependencies with
+`npm ci` may require installing the runtime again.
+This downloads only official host-platform binaries, not custom Electron builds.
+The fallback does not configure mirrors globally or change package versions.
+Windows installer users do not need this step; their installer bundles Electron.
+Packaging-tool downloads are separate from this source-runtime setup.
+Run `npm run test:setup` for the offline fallback/setup regression tests.
 
 The first login may require completing the site's challenge or closing a site popup in the companion browser. Once the authenticated Dashboard is verified, Veybot keeps that session available in the background.
 

@@ -1240,6 +1240,10 @@ function registerIpcHandlers(deps) {
 
   // ─── Energy Farm Actions ───────────────────────────────────────────
 
+  ipcMain.handle('energy:stop', () => ({
+    success: getEnergyFarmEngine()?.stopManualBatch() === true,
+  }));
+
   ipcMain.handle('energy:start', async (event, { targetManga, chapterCount = 1 } = {}) => {
     const energyFarmEngine = getEnergyFarmEngine();
     if (!energyFarmEngine) {
@@ -1276,88 +1280,104 @@ function registerIpcHandlers(deps) {
       ? Math.max(0, Number.parseFloat(String(farmSettings.delay || '1')) * 1000)
       : null;
     const count = Math.min(requestedCount, availableChapters.length);
-    const results = [];
-    for (let offset = 0; offset < count; offset++) {
-      const live = stateStore.getState();
-      const stamina = Math.max(0, Number(live.stamina?.current) || 0);
-      const maxStamina = Math.max(0, Number(live.stamina?.max) || 0);
-      const farmedEnergy = Math.max(0, Number(live.farmedEnergy) || 0);
-      const configuredMaximum = Math.max(0, Number(farmSettings.maxStaminaFarm) || 0);
-      const serverNow = new Date(Date.now() + ((Number(live.serverTzOff) || 19800) * 1000));
-      const minutesToHourlyRefill = 59 - serverNow.getUTCMinutes();
-      const stopHourly = Math.max(0, Number(farmSettings.stopHourlyMin) || 0);
-      const stopReason = farmSettings.stopMaxStamina !== false && maxStamina > 0 && stamina >= maxStamina
-        ? `Max Stamina reached (${stamina}/${maxStamina}).`
-        : configuredMaximum > 0 && farmedEnergy >= configuredMaximum
-          ? `Chapter reward progress (${farmedEnergy}) reached the farming limit (${configuredMaximum}).`
-          : stopHourly > 0 && minutesToHourlyRefill < stopHourly
-            ? `Hourly Stamina refill is in ${minutesToHourlyRefill} minute(s).`
-            : null;
-      if (stopReason) {
-        results.push({ success: false, skipped: true, message: stopReason });
-        break;
+    const batch = energyFarmEngine.beginManualBatch();
+    if (!batch) return {success:false, message:'A manual chapter batch is already running.'};
+    try {
+      const results = [];
+      for (let offset = 0; offset < count; offset++) {
+        if (batch.signal.aborted || getEnergyFarmEngine() !== energyFarmEngine || getActiveAccount() !== account) break;
+        const live = stateStore.getState();
+        const stamina = Math.max(0, Number(live.stamina?.current) || 0);
+        const maxStamina = Math.max(0, Number(live.stamina?.max) || 0);
+        const farmedEnergy = Math.max(0, Number(live.farmedEnergy) || 0);
+        const configuredMaximum = Math.max(0, Number(farmSettings.maxStaminaFarm) || 0);
+        const serverNow = new Date(Date.now() + ((Number(live.serverTzOff) || 19800) * 1000));
+        const minutesToHourlyRefill = 59 - serverNow.getUTCMinutes();
+        const stopHourly = Math.max(0, Number(farmSettings.stopHourlyMin) || 0);
+        const stopReason = farmSettings.stopMaxStamina !== false && maxStamina > 0 && stamina >= maxStamina
+          ? `Max Stamina reached (${stamina}/${maxStamina}).`
+          : configuredMaximum > 0 && farmedEnergy >= configuredMaximum
+            ? `Chapter reward progress (${farmedEnergy}) reached the farming limit (${configuredMaximum}).`
+            : stopHourly > 0 && minutesToHourlyRefill < stopHourly
+              ? `Hourly Stamina refill is in ${minutesToHourlyRefill} minute(s).`
+              : null;
+        if (stopReason) {
+          results.push({ success: false, skipped: true, message: stopReason });
+          break;
+        }
+        const chapterEntry = availableChapters[offset];
+        const chapter = Number(chapterEntry.number);
+        windowManager.sendToMain('energy:progress', {
+          type: 'start', targetManga, chapter, current: offset + 1, total: count,
+        });
+        const result = await energyFarmEngine.farmChapter(
+          account,
+          targetManga,
+          chapter,
+          reaction,
+          chapterEntry.url || null,
+          { delayMs: independentDelay, signal: batch.signal },
+        );
+        results.push({ chapter, ...result });
+        if (getEnergyFarmEngine() !== energyFarmEngine || getActiveAccount() !== account) {
+          if (result?.success) mangaManager.incrementFarmedCount(account, targetManga, chapter);
+          break;
+        }
+        windowManager.sendToMain('energy:progress', {
+          type: result?.success ? 'success' : 'error',
+          targetManga,
+          chapter,
+          current: offset + 1,
+          total: count,
+          message: result?.message || '',
+          staminaGained: Math.max(0, Number(result?.energy) || 0),
+        });
+        if (!result?.success) break;
+        const staminaGained = Math.max(0, Number(result.energy) || 0);
+        stateStore.update({
+          stamina: {
+            current: maxStamina > 0 ? Math.min(maxStamina, stamina + staminaGained) : stamina + staminaGained,
+            max: maxStamina,
+          },
+          farmedEnergy: Math.min(1000, farmedEnergy + staminaGained),
+        });
+        mangaManager.incrementFarmedCount(account, targetManga, chapter);
+        windowManager.sendToMain('energy:progress',{type:'recorded',targetManga,chapter});
+        getActivityHistoryStore?.()?.recordEvent?.(account, 'chapter_farm', {
+          manga: targetManga,
+          chapter,
+          staminaGained,
+          reaction: result.reactionCode,
+        });
       }
-      const chapterEntry = availableChapters[offset];
-      const chapter = Number(chapterEntry.number);
-      windowManager.sendToMain('energy:progress', {
-        type: 'start', targetManga, chapter, current: offset + 1, total: count,
-      });
-      const result = await energyFarmEngine.farmChapter(
-        account,
-        targetManga,
-        chapter,
-        reaction,
-        chapterEntry.url || null,
-        { delayMs: independentDelay },
-      );
-      results.push({ chapter, ...result });
-      windowManager.sendToMain('energy:progress', {
-        type: result?.success ? 'success' : 'error',
-        targetManga,
-        chapter,
-        current: offset + 1,
-        total: count,
-        message: result?.message || '',
-        staminaGained: Math.max(0, Number(result?.energy) || 0),
-      });
-      if (!result?.success) break;
-      const staminaGained = Math.max(0, Number(result.energy) || 0);
-      stateStore.update({
-        stamina: {
-          current: maxStamina > 0 ? Math.min(maxStamina, stamina + staminaGained) : stamina + staminaGained,
-          max: maxStamina,
-        },
-        farmedEnergy: Math.min(1000, farmedEnergy + staminaGained),
-      });
-      mangaManager.incrementFarmedCount(account, targetManga, chapter);
-      windowManager.sendToMain('energy:progress',{type:'recorded',targetManga,chapter});
-      getActivityHistoryStore?.()?.recordEvent?.(account, 'chapter_farm', {
-        manga: targetManga,
-        chapter,
-        staminaGained,
-        reaction: result.reactionCode,
-      });
+      const cancelled = batch.signal.aborted || getEnergyFarmEngine() !== energyFarmEngine || getActiveAccount() !== account;
+      const completed = results.filter(result => result.success).length;
+      const last = results.at(-1);
+      const response = {
+        success: completed === count && count > 0,
+        requested: requestedCount,
+        attempted: results.length,
+        completed,
+        results,
+        cancelled,
+        message: cancelled ? `Manual farming stopped. Completed ${completed} chapter(s).` : completed === count
+          ? `Farmed ${completed} chapter${completed === 1 ? '' : 's'} successfully.`
+          : (last?.message || 'Farming stopped before all requested chapters completed.'),
+      };
+      if (completed > 0 && !cancelled) {
+        const lastEntry = availableChapters[completed - 1];
+        const lastChapter = Number(lastEntry.number);
+        const engine = getBotEngine();
+        const energy = await engine?.gameReader?.fetchFarmedEnergy(targetManga, lastChapter, lastEntry.url || null);
+        if (energy !== null && energy !== undefined) response.energy = energy;
+      }
+      return response;
+    } finally {
+      energyFarmEngine.finishManualBatch(batch);
+      if (getEnergyFarmEngine() === energyFarmEngine && getActiveAccount() === account) {
+        windowManager.sendToMain('energy:progress', {type:'finished'});
+      }
     }
-    const completed = results.filter(result => result.success).length;
-    const last = results.at(-1);
-    const response = {
-      success: completed === count && count > 0,
-      requested: requestedCount,
-      attempted: results.length,
-      completed,
-      results,
-      message: completed === count
-        ? `Farmed ${completed} chapter${completed === 1 ? '' : 's'} successfully.`
-        : (last?.message || 'Farming stopped before all requested chapters completed.'),
-    };
-    if (completed > 0) {
-      const lastEntry = availableChapters[completed - 1];
-      const lastChapter = Number(lastEntry.number);
-      const engine = getBotEngine();
-      const energy = await engine?.gameReader?.fetchFarmedEnergy(targetManga, lastChapter, lastEntry.url || null);
-      if (energy !== null && energy !== undefined) response.energy = energy;
-    }
-    return response;
   });
 
   ipcMain.handle('energy:farm-single-chapter', async (event, { slug, chapterNum, reactionType } = {}) => {

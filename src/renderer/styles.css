@@ -2516,13 +2516,26 @@ input[type="number"]::-webkit-outer-spin-button {
   text-transform: uppercase;
 }
 
+.gates-manager-help { color: #aaa; font-size: 12px; line-height: 1.5; }
+.gates-add-row label { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 11px; }
+.gates-add-row input, .gates-add-row select { width: 100%; min-width: 0; }
+@media (max-width: 640px) { .gates-manager-modal .gates-add-row { grid-template-columns: 1fr 1fr; } }
+.text-help-button { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-transform: inherit; text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+.gate-title-group { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#modalGates { padding: 12px; box-sizing: border-box; overflow: auto; }
+#modalGates .gates-manager-modal { box-sizing: border-box; max-height: calc(100dvh - 24px); overflow-y: auto; }
+#modalGates .modal-header { position: sticky; top: -12px; background: #222; z-index: 1; padding: 6px 0; }
+#modalGates .gates-manager-content { overflow-x: auto; }
+#modalModuleInfo { z-index: 260; padding: 12px; box-sizing: border-box; }
+#modalModuleInfo .modal-box { max-height: calc(100dvh - 24px); overflow-y: auto; box-sizing: border-box; max-width: 100%; }
 .gates-manager-modal {
   width: min(680px, calc(100vw - 24px));
 }
 
 .gates-add-row {
   display: grid;
-  grid-template-columns: 78px minmax(130px, 1fr) 92px 72px 54px;
+  grid-template-columns: 90px minmax(130px, 1fr) 100px 85px 85px;
+  align-items: end;
   gap: 5px;
   margin-bottom: 8px;
 }

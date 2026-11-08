@@ -41,6 +41,12 @@
                 value="1" min="1" max="3600" step="1" class="tree-input-sm"><span class="unit-label">sec</span>
             </div>
           </div>
+          <div class="form-tree-row" title="Consecutive recoverable errors before stopping. A successful action resets the count. Authentication and uncertain requests keep their safety stops."><label class="form-tree-label" for="inputMaxConsecutiveErrors">Stop after consecutive errors</label>
+            <div class="form-tree-control"><input id="inputMaxConsecutiveErrors" class="tree-input-sm" type="number" min="1" max="100" step="1" value="5"></div>
+          </div>
+          <div class="form-tree-row" title="Seconds to wait after a recoverable error before the next engine attempt. This never retries an uncertain POST automatically."><label class="form-tree-label" for="inputErrorRetrySeconds">Wait after an error</label>
+            <div class="form-tree-control input-unit-group"><input id="inputErrorRetrySeconds" class="tree-input-sm" type="number" min="0.1" max="3600" step="0.1" value="2.5"><span class="unit-label">sec</span></div>
+          </div>
           <div class="form-tree-row"><label class="form-tree-label" for="chkDryRun">Dry Run (block action
               requests)</label>
             <div class="form-tree-control"><input type="checkbox" id="chkDryRun" checked class="tree-checkbox"></div>

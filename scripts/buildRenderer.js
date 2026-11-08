@@ -46,6 +46,7 @@ const javascriptUnits = [
   '05a-cube-pvp',
   '05b-power-crystals',
   '05c-combat-profiles',
+  '05d-scheduler-config',
   '06-history',
   '07-auto-farm',
   '08-targets',

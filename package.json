@@ -1,14 +1,16 @@
 {
   "name": "veyra-bot-client",
   "productName": "Veybot",
-  "version": "2.5.7",
+  "version": "2.5.8",
   "description": "Compact API-driven Electron automation client with dry-run safety and human-assisted challenges",
   "main": "src/main/index.js",
   "scripts": {
     "build:renderer": "node scripts/buildRenderer.js",
     "check:renderer": "node scripts/buildRenderer.js --check",
     "prepack": "npm run build:renderer",
-    "prestart": "npm run build:renderer",
+    "setup": "node scripts/setupElectron.js",
+    "test:setup": "node test/setupElectron.test.js",
+    "prestart": "node scripts/setupElectron.js && npm run build:renderer",
     "start": "electron .",
     "predry-run:live": "npm run build:renderer",
     "pretest": "npm run check:renderer",
@@ -25,11 +27,19 @@
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "electron": "^44.7.0",
-    "electron-builder": "^26.17.0"
+    "electron": "^44.10.2",
+    "electron-builder": "^26.18.1"
   },
   "dependencies": {
     "lucide": "^1.48.0"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "minimatch": "11.0.1"
+    },
+    "@electron/universal": {
+      "minimatch": "11.0.1"
+    }
   },
   "build": {
     "appId": "com.veybot.client",

@@ -152,6 +152,7 @@ contextBridge.exposeInMainWorld('botAPI', {
   getClientLogs: () => ipcRenderer.invoke('logs:get-client'),
   getAutoLogs: () => ipcRenderer.invoke('logs:get-auto'),
   startEnergyFarm: (options) => ipcRenderer.invoke('energy:start', options),
+  stopEnergyFarm: () => ipcRenderer.invoke('energy:stop'),
   farmSingleChapter: (options) => ipcRenderer.invoke('energy:farm-single-chapter', options),
   getMangaList: (accountName) => ipcRenderer.invoke('manga:list', accountName),
   addManga: (input, accountName) => ipcRenderer.invoke('manga:add', input, accountName),

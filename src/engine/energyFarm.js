@@ -5,6 +5,23 @@
 class EnergyFarmEngine {
   constructor(chapterFarmer) {
     this.chapterFarmer = chapterFarmer;
+    this.manualBatch = null;
+  }
+
+  beginManualBatch() {
+    if (this.manualBatch) return null;
+    this.manualBatch = new AbortController();
+    return this.manualBatch;
+  }
+
+  stopManualBatch() {
+    if (!this.manualBatch) return false;
+    this.manualBatch.abort();
+    return true;
+  }
+
+  finishManualBatch(batch) {
+    if (this.manualBatch === batch) this.manualBatch = null;
   }
 
   async farmChapter(accountName, targetManga, chapterNum = 1, reactionType = 'random', chapterUrl = null, options = {}) {
@@ -16,7 +33,7 @@ class EnergyFarmEngine {
       slug,
       chapterNum,
       reactionType,
-      null,
+      options.signal || null,
       { chapterUrl, delayMs: options.delayMs },
     );
     return {

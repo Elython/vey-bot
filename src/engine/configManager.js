@@ -178,6 +178,7 @@ const DEFAULT_CONFIG = Object.freeze({
   safety: {
     dryRun: true,
     maxConsecutiveErrors: 5,
+    errorRetrySeconds: 2.5,
   },
 });
 
@@ -253,7 +254,7 @@ function combatProfileCombat(candidate = {}) {
       role,
       maxUses: Math.trunc(clampNumber(policy.maxUses, 0, 0, 1000000)),
       initialWaitTurns: Math.trunc(clampNumber(policy.initialWaitTurns, 0, 0, 1000)),
-      reapplyTurns: Math.trunc(clampNumber(policy.reapplyTurns, role === 'buff' ? 1 : 3, 1, 1000)),
+      reapplyTurns: Math.trunc(clampNumber(policy.reapplyTurns, role === 'buff' ? 1 : 3, 0, 1000)),
       minimumNextAttackStamina: Math.trunc(clampNumber(policy.minimumNextAttackStamina, 0, 0, 1000000)),
     };
   }
@@ -1110,6 +1111,7 @@ function validateConfig(input = {}) {
     3600
   );
   config.safety.dryRun = config.safety.dryRun !== false;
+  config.safety.errorRetrySeconds = clampNumber(config.safety.errorRetrySeconds, 2.5, 0.1, 3600);
   config.safety.maxConsecutiveErrors = Math.trunc(clampNumber(config.safety.maxConsecutiveErrors, 5, 1, 100));
 
   config.customRuns = require('./customRunCoordinator').normalizeCustomRuns(

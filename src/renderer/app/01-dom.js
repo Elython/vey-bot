@@ -479,6 +479,8 @@ const inputDungeonMinDelaySeconds = document.getElementById('inputDungeonMinDela
 const inputDungeonMaxDelaySeconds = document.getElementById('inputDungeonMaxDelaySeconds');
 const inputLootScanIntervalMinutes = document.getElementById('inputLootScanIntervalMinutes');
 const inputTargetScanIntervalSeconds = document.getElementById('inputTargetScanIntervalSeconds');
+const inputMaxConsecutiveErrors = document.getElementById('inputMaxConsecutiveErrors');
+const inputErrorRetrySeconds = document.getElementById('inputErrorRetrySeconds');
 const chkDryRun = document.getElementById('chkDryRun');
 const btnSaveScheduler = document.getElementById('btnSaveScheduler');
 
