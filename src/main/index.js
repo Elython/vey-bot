@@ -4,7 +4,8 @@
  * All window management lives in windowManager.js, IPC in ipcRouter.js.
  */
 
-const { app, BrowserWindow, safeStorage } = require('electron');
+const { app, BrowserWindow, safeStorage, shell } = require('electron');
+const { UpdateService } = require('./updateService');
 const path = require('path');
 const { BotEngine } = require('../engine/botEngine');
 const { EnergyFarmEngine } = require('../engine/energyFarm');
@@ -706,9 +707,22 @@ app.whenReady().then(() => {
     maxEntriesPerKind: 1000,
   });
   windowManager = new WindowManager(sessionManager, credentialManager);
+  const updates = new UpdateService({
+    current: app.getVersion(),
+    windowsInstaller: app.isPackaged && process.platform === 'win32' && process.arch === 'x64',
+    tempDir: app.getPath('temp'),
+    shell,
+  });
+  app.on('before-quit', () => updates.cancel());
 
   // Register all IPC handlers with dependency injection
   registerIpcHandlers({
+    updates,
+    async prepareUpdate() {
+      if (loginPromise) await loginPromise;
+      if (activeAccount) await handleLogout();
+      accountDatabase.flush();
+    },
     windowManager,
     sessionManager,
     credentialManager,

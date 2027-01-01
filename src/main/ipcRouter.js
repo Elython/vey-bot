@@ -49,6 +49,8 @@ const { projectChapterSettings } = require('../engine/chapterSettings');
  */
 function registerIpcHandlers(deps) {
   const {
+    updates,
+    prepareUpdate,
     windowManager,
     sessionManager,
     credentialManager,
@@ -248,6 +250,27 @@ function registerIpcHandlers(deps) {
     return statistics
       ? { success: true, statistics }
       : { success: false, error: 'Statistics are unavailable' };
+  });
+
+  const fromMainWindow = event => {
+    const contents = windowManager.mainWindow?.webContents;
+    return Boolean(contents && event.sender === contents && event.senderFrame === contents.mainFrame);
+  };
+  ipcMain.handle('app:check-updates', event =>
+    fromMainWindow(event) ? updates.check() : { error: true });
+  ipcMain.handle('app:cancel-update', event => {
+    if (fromMainWindow(event)) updates.cancel();
+  });
+  ipcMain.handle('app:apply-update', (event, version) => {
+    if (!fromMainWindow(event)) return { error: true };
+    return updates.apply(version, {
+      progress: value => windowManager.sendToMain('app:update-progress', value),
+      prepare: prepareUpdate,
+      quit() {
+        app.isQuitting = true;
+        app.quit();
+      },
+    });
   });
 
   ipcMain.handle('app:quit', async () => {
@@ -1089,6 +1112,7 @@ function registerIpcHandlers(deps) {
             defense: item.defense,
             ability: String(item.rawEffect || '').slice(0, 1000),
           })),
+          petSlots: snapshot.pets.slotRules || [],
           pets: snapshot.pets.equipped.map(item => ({
             name: item.name,
             attack: item.attack,

@@ -481,6 +481,17 @@ html[lang="de"] .form-tree-label, html[lang="fr"] .form-tree-label { overflow-wr
   padding: 12px;
 }
 
+#updateDialog {
+  margin: auto;
+  color: inherit;
+  max-width: calc(100vw - 32px);
+}
+
+#updateDialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+#updateDialog [hidden] { display: none; }
+#updateProgress { width: 100%; margin-top: 10px; accent-color: #64b5f6; }
+#updateDialog .modal-actions { margin-top: 14px; }
+
 .modal-header {
   display: flex;
   justify-content: space-between;

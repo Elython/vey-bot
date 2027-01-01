@@ -199,23 +199,81 @@ function parseEquippedGearCard(block, instancesByKey) {
   };
 }
 
-function parseGearInventoryPage(html) {
-  const sections = elementBlocks(String(html || ''), 'div', 'section');
-  const equippedSection = sections.find(section => /-(?:equipped|q\d+-quickset)$/i.test(section.attributes['data-section-key'] || ''));
-  const inventorySection = sections.find(section => /-equipment$/i.test(section.attributes['data-section-key'] || ''));
-  if (!equippedSection || !inventorySection) {
-    return { recognized: false, kind: 'gear', context: null, definitions: [], instances: [], equipped: [], warnings: [] };
-  }
+function rackCrystals(description) {
+  const block = description.match(/Linked Crystals:\s*((?:-[^\r\n]+(?:\r?\n|$))+)/i);
+  return (block?.[1] || '').split(/\r?\n/).filter(Boolean)
+    .map(line => line.replace(/^-\s*/, '').trim().toLowerCase().replace(/\s+/g, ' ')).sort();
+}
 
-  const sectionKey = equippedSection.attributes['data-section-key'] || '';
-  const sectionMatch = sectionKey.match(/^inv-(.+?)-(?:main-equipped|q(\d+)-quickset)$/i);
-  const context = sectionMatch?.[1] || null;
-  const quickSetNumber = sectionMatch?.[2] ? parseNumber(sectionMatch[2]) : null;
+function parseRackItem(block, instancesByKey) {
+  const info = findTagAttributesByClass(block.html, 'button', 'info-btn');
+  const label = findTagAttributesByClass(block.html, 'button', 'slot-label');
+  const description = info?.['data-desc'] || '';
+  const name = info?.['data-name']?.trim();
+  const slot = findClassValue(block.html, 'slot-label')?.toLowerCase();
+  const attack = parseNumber(description.match(/^ATK[ \t]+(?:[\d,]+[ \t]*→[ \t]*)?([\d,]+)/mi)?.[1]);
+  const defense = parseNumber(description.match(/^DEF[ \t]+(?:[\d,]+[ \t]*→[ \t]*)?([\d,]+)/mi)?.[1]);
+  if (!name || !slot || attack === null || defense === null) return null;
+  const definitionKey = canonicalNameKey(name, 'gear');
+  const linkedCrystals = rackCrystals(description);
+  const candidates = (instancesByKey.get(definitionKey) || []).filter(item =>
+    item.slot === label?.['data-filter'] && item.attack === attack && item.defense === defense
+    && JSON.stringify(item.linkedCrystals) === JSON.stringify(linkedCrystals));
+  const match = candidates.length === 1 ? candidates[0] : null;
+  const rawEffect = effectTextFromDescription(description);
+  return {
+    name, definitionKey, slot, attack, defense, linkedCrystals, rawEffect,
+    inventoryRef: match?.inventoryRef || null,
+    itemReference: match?.itemReference || null,
+    slotIndex: parseNumber(block.html.match(/(?:unequipItem|removeQuickItem)\(\s*(\d+)/i)?.[1]),
+    level: parseNumber(findClassValue(block.html, 'item-level')?.match(/[\d,]+/)?.[0]) || 0,
+    rarity: match?.rarity || rarityFromCard(block.attributes, block.html),
+    element: description.match(/Element:\s*(\w+)/i)?.[1]?.toUpperCase() || 'NONE',
+    elementRatePercent: 0,
+    effects: parseRecognizedEffects(rawEffect),
+  };
+}
+
+function parseGearInventoryPage(html) {
+  const source = String(html || '');
+  const invalid = { recognized: false, kind: 'gear', context: null, definitions: [], instances: [], equipped: [], warnings: [] };
+  const rack = source.match(/<details\b[^>]*class=["']rack["'][^>]*>([\s\S]*?)<\/details>/i)?.[1];
+  let context, quickSetNumber, instances, slots;
+  if (rack) {
+    const bag = source.match(/<div\b[^>]*id=["']bag-equipment["'][^>]*>([\s\S]*?)(?=<div\b[^>]*id=["']bag-|$)/i);
+    const count = parseNumber(rack.match(/(\d+)\s*\/\s*\d+\s*slots/i)?.[1]);
+    context = source.match(/const\s+currentSet\s*=\s*["']([^"']+)["']/)?.[1];
+    const saved = source.match(/const\s+quickSetSelected\s*=\s*(true|false)\b/)?.[1];
+    quickSetNumber = saved === 'true' ? parseNumber(source.match(/const\s+currentQuickSet\s*=\s*(\d+)/)?.[1]) : null;
+    if (!bag || !context || !saved || (saved === 'true' && !quickSetNumber)) return invalid;
+    slots = elementBlocks(rack, 'div', 'rack-slot').filter(block => hasClass(block.attributes, 'filled'));
+    if (slots.length !== count) return invalid;
+    instances = elementBlocks(bag[1], 'article', 'bag-item').flatMap(({ attributes, html }) => {
+      const inventoryRef = attributes.id?.match(/^equip-(\d+)$/)?.[1];
+      if (!inventoryRef) return [];
+      const item = parseGearInventoryCard({
+        attributes: { ...attributes, 'data-inv-id': inventoryRef, 'data-item-type': attributes['data-type'] },
+        html: html.split('</article>', 1)[0],
+      });
+      if (!item) return [];
+      item.quantity = parseNumber(attributes['data-qty']) ?? 1;
+      item.rarity = attributes['data-quality'] || item.rarity;
+      item.linkedCrystals = rackCrystals(item.description);
+      return [item];
+    });
+  } else {
+    const sections = elementBlocks(source, 'div', 'section');
+    const equippedSection = sections.find(section => /-(?:equipped|q\d+-quickset)$/i.test(section.attributes['data-section-key'] || ''));
+    const inventorySection = sections.find(section => /-equipment$/i.test(section.attributes['data-section-key'] || ''));
+    if (!equippedSection || !inventorySection) return invalid;
+    const sectionMatch = equippedSection.attributes['data-section-key'].match(/^inv-(.+?)-(?:main-equipped|q(\d+)-quickset)$/i);
+    context = sectionMatch?.[1] || null;
+    quickSetNumber = parseNumber(sectionMatch?.[2]);
+    slots = elementBlocks(equippedSection.html, 'div', 'slot-box');
+    instances = elementBlocks(inventorySection.html, 'div', 'slot-box').map(parseGearInventoryCard).filter(Boolean);
+  }
   const warnings = [];
   const definitions = new Map();
-  const instances = elementBlocks(inventorySection.html, 'div', 'slot-box')
-    .map(parseGearInventoryCard)
-    .filter(Boolean);
   const instancesByKey = new Map();
   for (const instance of instances) {
     if (!instancesByKey.has(instance.definitionKey)) instancesByKey.set(instance.definitionKey, []);
@@ -231,9 +289,9 @@ function parseGearInventoryPage(html) {
       effects: instance.effects,
     });
   }
-  const equipped = elementBlocks(equippedSection.html, 'div', 'slot-box')
-    .map(block => parseEquippedGearCard(block, instancesByKey))
-    .filter(Boolean);
+  const parseSlot = rack ? parseRackItem : parseEquippedGearCard;
+  const equipped = slots.map(block => parseSlot(block, instancesByKey)).filter(Boolean);
+  if (rack && equipped.length !== slots.length) return invalid;
   for (const entry of equipped) {
     if (!entry.inventoryRef) warnings.push(`Saved Gear item could not be resolved safely: ${entry.name}`);
     registerDefinition(definitions, warnings, {
@@ -277,7 +335,7 @@ function parsePetCard(block, equipped = false) {
   while ((sigil = sigilRegex.exec(block.html)) !== null) {
     const classes = sigil[2].split(/\s+/);
     sigils.push({
-      type: classes.includes('attack') ? 'attack' : (classes.includes('defense') ? 'defense' : 'unknown'),
+      type: ['attack', 'defense', 'elemental'].find(type => classes.includes(type)) || 'unknown',
       filled: classes.includes('filled') && !classes.includes('empty-slot'),
       text: stripTags(sigil[4]),
     });
@@ -301,6 +359,21 @@ function parsePetCard(block, equipped = false) {
     effects: parseRecognizedEffects(rawEffect),
     sigils,
   };
+}
+
+function parsePetSlotRules(source) {
+  const level = parseNumber(source.match(/const\s+PET_PLAYER_LEVEL\s*=\s*(\d+)/)?.[1]);
+  const raw = extractAssignedJsonArray(source, 'PET_SLOT_RULES');
+  if (!raw) return [];
+  let rules;
+  try { rules = JSON.parse(raw); } catch { return []; }
+  return rules.flatMap(rule => {
+    const slot = parseNumber(rule?.SLOT_NUMBER);
+    const levelRequired = parseNumber(rule?.LEVEL_REQ);
+    const minGeneration = parseNumber(rule?.MIN_GEN);
+    if (!Number.isInteger(slot) || slot < 1 || levelRequired === null || !minGeneration) return [];
+    return [{ slot, levelRequired, minGeneration, locked: level === null ? null : level < levelRequired }];
+  });
 }
 
 function parsePetInventoryPage(html) {
@@ -348,6 +421,7 @@ function parsePetInventoryPage(html) {
     context,
     quickSetNumber,
     definitions: [...definitions.values()].sort((left, right) => left.key.localeCompare(right.key)),
+    slotRules: parsePetSlotRules(source),
     instances: [...byInventoryRef.values()],
     equipped,
     warnings,
@@ -1432,6 +1506,17 @@ function parseBattlePage(html) {
   const monsterStats = parseMonsterStatsModal(html);
   const consumables = parseBattleConsumables(html);
   const topbar = parseTopbar(html);
+  const monsterImage = String(html || '').match(/<img\b([^>]*\bid=["']monsterImage["'][^>]*)>/i);
+  const phase = parseNumber(parseAttributes(monsterImage?.[1] || '')['data-phase']);
+  const currentPhase = Number.isSafeInteger(phase) && phase > 0 ? phase : null;
+  // Loot can preview a future phase. Match its damage only to the active form.
+  const lootSections = stripTags(String(html || '')).split(/\bPhase\s+(\d+)\s+Loot\b/i);
+  let phaseDamage = null;
+  for (let index = 1; index < lootSections.length; index += 2) {
+    if (currentPhase ? Number(lootSections[index]) !== currentPhase : lootSections.length !== 3) continue;
+    phaseDamage = parseNumber(lootSections[index + 1].match(/Phase DMG:\s*([\d,]+)/i)?.[1]);
+    break;
+  }
   let phaseDuel = null;
   const phaseDuelHref = String(html || '').match(/href=["']([^"']*pvp_style_battle\.php\?[^"']*\bsource=(?:monster_phase|monster%5[Ff]phase)[^"']*)["']/i)?.[1];
   if (phaseDuelHref) {
@@ -1474,7 +1559,8 @@ function parseBattlePage(html) {
     isJoined: !hasJoinButton && (skills.length > 0 || hasLootButton),
     hasLootButton,
     hasJoinButton,
-    phaseDamage: (()=>{const match=stripTags(String(html||'')).match(/Phase DMG:\s*([\d,]+)/i);return match?parseNumber(match[1]):null;})(),
+    currentPhase,
+    phaseDamage,
     userDamage: userDamageMatch ? parseNumber(userDamageMatch[1]) : null,
     rewardInfo: {
       recognized: expPerDamage !== null,

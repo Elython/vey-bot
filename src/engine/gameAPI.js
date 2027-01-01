@@ -658,7 +658,7 @@ class GameAPI {
       throw new GameAPIError(`Failed to fetch Gear inventory: HTTP ${resp.status}`, 'GEAR_FETCH_FAILED');
     }
     const parsed = parseGearInventoryPage(resp.text);
-    if (!parsed.recognized || parsed.context !== normalized || (qset && parsed.quickSetNumber !== qset)) {
+    if (!parsed.recognized || parsed.context !== normalized || parsed.quickSetNumber !== qset) {
       throw new GameAPIError('Gear page loaded but verified inventory markup was missing', 'GEAR_PARSE_FAILED');
     }
     Logger.logClient(this.accountName, `[GameAPI] Gear: ${parsed.equipped.length} equipped, ${parsed.definitions.length} definitions`);
@@ -674,7 +674,7 @@ class GameAPI {
       throw new GameAPIError(`Failed to fetch Pet inventory: HTTP ${resp.status}`, 'PETS_FETCH_FAILED');
     }
     const parsed = parsePetInventoryPage(resp.text);
-    if (!parsed.recognized || parsed.context !== normalized || (qset && parsed.quickSetNumber !== qset)) {
+    if (!parsed.recognized || parsed.context !== normalized || parsed.quickSetNumber !== qset) {
       throw new GameAPIError('Pet page loaded but verified inventory markup was missing', 'PETS_PARSE_FAILED');
     }
     Logger.logClient(this.accountName, `[GameAPI] Pets: ${parsed.equipped.length} equipped, ${parsed.definitions.length} definitions`);

@@ -18,6 +18,14 @@ contextBridge.exposeInMainWorld('botAPI', {
   openBrowserView: () => ipcRenderer.invoke('game:open-browser'),
   openBattleInBrowser: (pageUrl) => ipcRenderer.invoke('game:open-battle', pageUrl),
   quitApp: () => ipcRenderer.invoke('app:quit'),
+  checkForUpdates: () => ipcRenderer.invoke('app:check-updates'),
+  applyUpdate: version => ipcRenderer.invoke('app:apply-update', version),
+  cancelUpdate: () => ipcRenderer.invoke('app:cancel-update'),
+  onUpdateProgress: callback => {
+    const handler = (_event, value) => callback(value);
+    ipcRenderer.on('app:update-progress', handler);
+    return () => ipcRenderer.removeListener('app:update-progress', handler);
+  },
 
   // Bot Lifecycle Controls
   start: () => ipcRenderer.invoke('bot:start'),

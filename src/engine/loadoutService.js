@@ -87,6 +87,7 @@ function normalizeSavedSetObservation({ kind, context, parsed } = {}) {
     kind: normalizedKind,
     context: normalizedContext,
     quickSetNumber: setNumber,
+    ...(normalizedKind === 'pets' ? { slotRules: clone(parsed.slotRules || []) } : {}),
     items,
     totals: items.reduce((totals, item) => ({
       attack: totals.attack + (Number(item.attack) || 0),

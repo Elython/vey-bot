@@ -81,6 +81,7 @@ class TargetDiscoveryService {
       )
       : await this.monsterCatalogService.listArea(areaKey, {
         directoryInstances: directory?.instances || null,
+        signal,
       });
     throwIfAborted(signal);
     return {

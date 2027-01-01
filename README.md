@@ -4,6 +4,12 @@ Veybot is a compact Electron client for managing authenticated DemonicScans game
 
 > Veybot is an independent client. Game endpoints and page markup can change, so mutating automation should be enabled only after verifying the current account and configuration. Dry-run mode is enabled by default.
 
+## Updating Veybot
+
+[Download the Windows x64 installer](https://github.com/Elython/vey-bot/releases/latest) to upgrade from v2.5.8 or earlier. Starting with v2.5.9, Veybot checks GitHub for a newer stable release every 24 hours while running. Use **Settings → Check for updates** to check immediately.
+
+On Windows, the installed app asks before downloading the installer. It checks the download size and SHA-256 digest before stopping the bot, saving the session and starting setup. Choose **Later** to keep running. Source installations, including Linux, open the release page on request and leave local files unchanged.
+
 ## What Veybot Does
 
 ### Accounts and game sessions
@@ -39,7 +45,9 @@ The Bot Setup workspace currently provides these modules:
 - Class abilities can be classified as Attack, Buff, Debuff, or Passive, with individual enablement, use limits, reuse spacing, first-use timing, and minimum next-attack cost.
 - Gear and Pet Quick Set 1–10 inspection and application. Active loadouts receive deterministic hashes so learned damage can be reused after switching back to a known setup.
 - Phase bosses can be recognized as distinct configured targets even when phases reuse a numeric monster ID.
-- Verified Phase 3 boss duels open in a hidden authenticated watcher and use the game's Server AI before normal PvE attacks resume.
+- Use **Boss Hunt → Refresh** to discover active forms, including Wave 3 Phase 2 bosses. Each form has its own damage goal. Only a verified monster duel link starts the game's Server AI duel. After a win, Veybot checks whether it needs to join the battle before resuming PvE.
+- Combat reads the new inventory rack, boosted gear stats, linked crystals and saved sets. Adaptive attacks use that loadout to learn from damage, including hits that award a Snowball.
+- Combat shows the pet slot rules supplied by the game. The fourth slot currently unlocks at level 6,000 for Generation 2+ pets.
 
 ### Cube PvP
 

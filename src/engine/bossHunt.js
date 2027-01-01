@@ -1,5 +1,13 @@
 const { getMonsterArea, monsterTypeKey } = require('./monsterCatalog');
 
+function verifiedBattlePhase(battle, cardPhase = null) {
+  if (battle?.currentPhase > 1) return battle.currentPhase;
+  if (battle?.currentPhase === 1 && !battle.phaseDuel) return null;
+  if (Number(cardPhase) > 1) return Number(cardPhase);
+  // Older Olympus and Event encounters supplied only a verified duel link.
+  return battle?.phaseDuel ? 3 : null;
+}
+
 function bossTargetKey(monster = {}) {
   const base = monsterTypeKey(monster.monsterKey || monster.key || monster.name);
   if (!base) return '';
@@ -27,6 +35,7 @@ function configuredBossAreas(config = {}) {
 }
 
 module.exports = {
+  verifiedBattlePhase,
   bossTargetKey,
   configuredBossAreas,
   isVerifiedBossTarget,

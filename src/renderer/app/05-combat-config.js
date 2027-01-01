@@ -95,10 +95,12 @@ async function showLoadoutInfo(kind) {
   if (modalLoadoutInfo) modalLoadoutInfo.style.display = 'flex';
   let items;
   let totals;
+  let petSlots;
   const selectedValue = select?.value || 'default';
   if (selectedValue === 'default') {
     if (!activeCombatLoadout) await refreshCombatData(true);
     if (!isCurrentAccountRequest(requestToken)) return;
+    petSlots = activeCombatLoadout?.petSlots;
     items = isGear ? activeCombatLoadout?.gear : activeCombatLoadout?.pets;
     totals = isGear ? activeCombatLoadout?.totals?.gear : activeCombatLoadout?.totals?.pets;
   } else {
@@ -114,11 +116,22 @@ async function showLoadoutInfo(kind) {
       loadoutInfoEmpty(result?.error || `${label} could not be read.`);
       return;
     }
+    petSlots = result.savedSet?.slotRules;
     items = result.savedSet?.items;
     totals = result.savedSet?.totals;
   }
   if (loadoutInfoSummary) {
     loadoutInfoSummary.textContent = uiText("ATK {0} · DEF {1}", formatCombatValue(totals?.attack), formatCombatValue(totals?.defense));
+    if (!isGear) {
+      for (const rule of petSlots || []) {
+        if (!rule.levelRequired && rule.minGeneration <= 1) continue;
+        const level = formatCombatValue(rule.levelRequired);
+        const detail = rule.locked
+          ? uiText("Pet slot {0} unlocks at level {1} (Gen {2}+)", rule.slot, level, rule.minGeneration)
+          : uiText("Pet slot {0} · Level {1}+ · Gen {2}+", rule.slot, level, rule.minGeneration);
+        loadoutInfoSummary.textContent += ` · ${detail}`;
+      }
+    }
   }
   if (!Array.isArray(items) || items.length === 0) {
     loadoutInfoEmpty(activeAccount ? 'No active items were found.' : 'Log in to read the active set.');

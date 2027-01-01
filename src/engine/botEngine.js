@@ -6,7 +6,7 @@ const { stateStore } = require('./stateStore');
 const { deepMerge, validateConfig } = require('./configManager');
 const { ActionExecutor, MUTATING_ACTIONS } = require('./actionExecutor');
 const { ModuleRegistry } = require('./moduleRegistry');
-const { bossTargetKey, configuredBossAreas } = require('./bossHunt');
+const { bossTargetKey, configuredBossAreas, verifiedBattlePhase } = require('./bossHunt');
 const { TargetLedger } = require('./targetLedger');
 const { LootLimitLedger } = require('./lootLimitLedger');
 const { ProgressionAction } = require('./progressionEngine');
@@ -27,6 +27,22 @@ function targetProgressDamage(target, battle) {
   const total = Math.max(0, Number(battle?.userDamage ?? target?.userDmg) || 0);
   const baseline = target?.phaseDamageBaseline == null ? NaN : Number(target.phaseDamageBaseline);
   return Number.isFinite(baseline) ? Math.max(0, total - Math.max(0, baseline)) : total;
+}
+
+function observeBattlePhase(engine, target, battle) {
+  if (!target?.areaKey || !target.id || target.isDungeon || !battle) return null;
+  const phase = verifiedBattlePhase(battle, target.phase);
+  if (!phase) return null;
+  const key = engine._phaseInstanceKey(target.areaKey, target.id, phase);
+  const total = Math.max(0, Number(battle.userDamage ?? target.userDmg) || 0);
+  const baseline = battle.phaseDamage != null
+    ? Math.max(0, total - battle.phaseDamage)
+    : engine.phaseDamageBaselines.get(key) ?? total;
+  engine.phaseDamageBaselines.set(key, baseline);
+  Object.assign(target, { phase, boss: false, bossEvidence: null, phaseDamageBaseline: baseline });
+  engine.monsterCatalogService?.markPhaseDuel?.(target.areaKey, target.id, phase, battle);
+  engine.targetDiscoveryService?.invalidate?.(target.areaKey, 'verified monster phase');
+  return phase;
 }
 
 function isActiveDungeonCombat(target, battle) {
@@ -1243,6 +1259,7 @@ class BotEngine extends EventEmitter {
     const battle = await this.battleManager.refresh();
     if (battle) {
       battle.phaseDuel = null;
+      observeBattlePhase(this, this.currentTarget, battle);
       this._applyBattleResourceSnapshot(battle);
     }
     const rejoinRequired = battle?.isJoined !== true;
@@ -2204,8 +2221,8 @@ class BotEngine extends EventEmitter {
     return result;
   }
 
-  _phaseInstanceKey(areaKey, monsterId) {
-    return `${String(areaKey || '')}:${String(monsterId || '')}`;
+  _phaseInstanceKey(areaKey, monsterId, phase = '') {
+    return `${String(areaKey || '')}:${String(monsterId || '')}:${phase}`;
   }
 
   _targetProgressDamage(target = this.currentTarget, battle = this.battleManager.getCurrentBattle()) {
@@ -2225,7 +2242,7 @@ class BotEngine extends EventEmitter {
       const monsterKey = monsterTypeKey(monster?.name);
       const settings = configured[monsterKey];
       const id = String(monster?.id || monster?.battleId || monster?.dgmid || '');
-      if (!settings?.enabled || !/^\d{1,30}$/.test(id)) return [];
+      if (monster.phase || !settings?.enabled || !/^\d{1,30}$/.test(id)) return [];
       if ((settings.completedInstanceIds || []).map(String).includes(id)) return [];
       if (monster?.joined !== true || monster?.dead === true || Number(monster?.hp) <= 0) return [];
       if (monster?.attackable === false || monster?.capNotReached === false) return [];
@@ -2238,7 +2255,7 @@ class BotEngine extends EventEmitter {
       // singleton live type, already joined, whose old-stage contribution has
       // reached the configured target. The battle page still has to prove the
       // phase before this candidate can bypass ordinary completion filtering.
-      if (typeCounts.get(monsterKey) !== 1 && monster?.boss !== true && !monster?.phase) return [];
+      if (typeCounts.get(monsterKey) !== 1 && monster?.boss !== true) return [];
       return [{ ...monster, id, monsterKey, targetSettings: { ...settings } }];
     }).sort((left, right) =>
       (Number(left.targetSettings.priority) || 0) - (Number(right.targetSettings.priority) || 0)
@@ -2260,37 +2277,24 @@ class BotEngine extends EventEmitter {
         throw error;
       }
       const instanceKey = this._phaseInstanceKey(areaKey, candidate.id);
-      const hasKnownBaseline = this.phaseDamageBaselines.has(instanceKey);
-      const knownBaseline = this.phaseDamageBaselines.get(instanceKey);
       const cached = this.phaseDuelProbeCache.get(instanceKey);
-      if (cached?.expiresAt > now && !hasKnownBaseline) continue;
+      if (cached?.expiresAt > now) continue;
       let battle;
       try {
         battle = await this.gameAPI.getBattleConfig(candidate.battleRef || candidate.battleId || candidate.id);
       } catch (error) {
-        this.phaseDuelProbeCache.set(instanceKey, { expiresAt: now + 15_000, error: error.message });
+        if (error.name === 'AbortError' || ['READ_ABORTED', 'CLOUDFLARE', 'AUTH_REQUIRED', 'SESSION_DESTROYED'].includes(error.code)) throw error;
+        this.phaseDuelProbeCache.set(instanceKey, { expiresAt: now + 15_000 });
         continue;
       }
-      if (!battle?.phaseDuel && !hasKnownBaseline) {
+      const target = { ...candidate, areaKey, phaseBattle: battle };
+      if (String(battle?.battleCfg?.id) !== candidate.id || !observeBattlePhase(this, target, battle)) {
         this.phaseDuelProbeCache.set(instanceKey, { expiresAt: now + 60_000, verified: false });
         continue;
       }
-      const baseline = battle?.phaseDamage != null
-        ? Math.max(0,(Number(battle.userDamage ?? candidate.userDmg)||0)-Number(battle.phaseDamage))
-        : hasKnownBaseline && Number.isFinite(Number(knownBaseline)) ? Number(knownBaseline) : Math.max(0,Number(battle?.userDamage ?? candidate.userDmg)||0);
-      this.phaseDamageBaselines.set(instanceKey, baseline);
       this.phaseDuelProbeCache.delete(instanceKey);
-      this.monsterCatalogService?.markPhaseDuel?.(areaKey, candidate.id, 3);
-      this.targetDiscoveryService?.invalidate?.(areaKey, 'verified monster phase duel');
-      this.log('INFO', `Verified Phase 3 PvP for ${candidate.name}; new-phase damage starts after ${baseline.toLocaleString()} prior damage.`);
-      return {
-        ...candidate,
-        phase: 3,
-        boss: false,
-        bossEvidence: null,
-        phaseDamageBaseline: baseline,
-        phaseBattle: battle,
-      };
+      this.log('INFO', `Verified Phase ${target.phase} for ${candidate.name}. Prior damage: ${target.phaseDamageBaseline.toLocaleString()}.`);
+      return target;
     }
     return null;
   }
@@ -2365,7 +2369,8 @@ class BotEngine extends EventEmitter {
       configuredTargets,
       targetKeyResolver: targetNamespace === 'boss_hunt' ? bossTargetKey : null,
     });
-    if (!target && !objective && targetNamespace !== 'boss_hunt') {
+    // Shared discovery already checks live candidates. Only direct wave reads need the fallback.
+    if (!target && !this.targetDiscoveryService && !objective && !isDungeon && targetNamespace !== 'boss_hunt') {
       target = await this._probePhaseDuelTarget(areaKey, monsters, signal);
     }
     if (!target) {
@@ -2422,23 +2427,26 @@ class BotEngine extends EventEmitter {
     const battle = target.phaseBattle && typeof this.battleManager.adoptBattle === 'function'
       ? this.battleManager.adoptBattle(target.phaseBattle)
       : await this.battleManager.loadBattle(isDungeon ? target.battleRef : (target.battleId || target.id));
-    if (battle.phaseDuel || this.currentTarget.phase === 3) {
-      const instanceKey = this._phaseInstanceKey(areaKey, target.id);
-      const baseline = battle.phaseDamage != null
-        ? Math.max(0,(Number(battle.userDamage ?? target.userDmg)||0)-Number(battle.phaseDamage))
-        : this.phaseDamageBaselines.has(instanceKey) ? Number(this.phaseDamageBaselines.get(instanceKey)) : Math.max(0,Number(battle.userDamage ?? target.userDmg)||0);
-      this.phaseDamageBaselines.set(instanceKey, baseline);
-      Object.assign(this.currentTarget, {
-        phase: 3,
-        boss: false,
-        phaseDamageBaseline: baseline,
-      });
-      this.monsterCatalogService?.markPhaseDuel?.(areaKey, target.id, 3);
-      this.targetDiscoveryService?.invalidate?.(areaKey, 'verified monster phase duel');
+    const activePhase = verifiedBattlePhase(battle, target.phase);
+    if (targetNamespace === 'boss_hunt' && activePhase !== (Number(target.phase) || null)) {
+      // The form changed between discovery and selection. Its policy may be disabled.
+      this.monsterCatalogService?.forgetBattlePhase?.(areaKey, target.id);
+      this.targetDiscoveryService?.invalidate?.(areaKey, 'boss phase changed during selection');
+      this.battleManager.clear();
+      this.currentTarget = null;
+      this.currentCombatContext = null;
+      this._transition(BotState.IDLE, 'Checking the new boss phase against Boss Hunt settings');
+      return { success: true, phaseChanged: true };
     }
+    if (!target.phaseBattle) observeBattlePhase(this, this.currentTarget, battle);
     if (battle.monsterStats) this.currentTarget.monsterStats = battle.monsterStats;
-    battle.isJoined = target.joined || battle.isJoined;
-    battle.userDamage = Math.max(Number(battle.userDamage || 0), Number(target.userDmg || 0));
+    battle.isJoined = this.currentTarget.phase && battle.hasJoinButton ? false : target.joined || battle.isJoined;
+    if (this.currentTarget.phase) {
+      // The wave may still show the previous stage while the battle counter has reset.
+      battle.userDamage ??= Number(target.userDmg) || 0;
+    } else {
+      battle.userDamage = Math.max(Number(battle.userDamage || 0), Number(target.userDmg || 0));
+    }
     await Promise.all([this._prepareCombatContext(), this._prepareClassSkills()]);
     this._transition(battle.isJoined ? BotState.ATTACKING : BotState.JOINING_BATTLE, target.name);
     this.lastResult = { success: true, target: this.currentTarget };
@@ -2603,6 +2611,7 @@ class BotEngine extends EventEmitter {
     if (!result.success && /entered a PvP duel phase/i.test(String(result.message || ''))) {
       const refreshed = await this.battleManager.refresh();
       if (refreshed?.phaseDuel) {
+        observeBattlePhase(this, this.currentTarget, refreshed);
         this.log('INFO', `Monster phase PvP detected for active battle ${refreshed.phaseDuel.activeId}.`);
         return { ...result, recovered: true, phaseDuelRequired: true };
       }
@@ -2740,7 +2749,15 @@ class BotEngine extends EventEmitter {
           result: result.message || 'Attack succeeded',
         });
       }
-      if (battle?.isDead) {
+      if (result.phase?.changed === true && !this.currentTarget?.isDungeon) {
+        // A form can reuse the ID under a different name and target policy.
+        this.targetDiscoveryService?.invalidate?.(this.currentTarget?.areaKey, 'monster changed phase');
+        this.monsterCatalogService?.forgetBattlePhase?.(this.currentTarget?.areaKey, this.currentTarget?.id);
+        this.battleManager.clear();
+        this.currentTarget = null;
+        this.currentCombatContext = null;
+        this._transition(BotState.SCANNING_GATES, 'Monster changed phase, checking the new form');
+      } else if (battle?.isDead) {
         this.stats.monstersKilled++;
         this._transition(BotState.WAITING_LOOT, 'Monster defeated');
       } else if (targetReached) {

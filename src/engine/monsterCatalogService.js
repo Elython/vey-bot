@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { getDataPath } = require('../dataDirectory');
 const { getMonsterArea, listMonsterAreas, monsterTypeKey, supportsAutoFarm } = require('./monsterCatalog');
-const { bossTargetKey, isVerifiedBossTarget } = require('./bossHunt');
+const { bossTargetKey, isVerifiedBossTarget, verifiedBattlePhase } = require('./bossHunt');
 const { unavailableWaveError } = require('./areaAccessService');
 
 const CATALOG_SCHEMA_VERSION = 1;
@@ -76,27 +76,84 @@ class MonsterCatalogService {
     return `${String(areaKey || '')}\u0000${String(monsterId || '')}`;
   }
 
+  forgetBattlePhase(areaKey, monsterId) {
+    this.phaseDuelInstances.delete(this._phaseDuelInstanceKey(areaKey, monsterId));
+  }
+
   _withVerifiedPhase(areaKey, monster) {
     const monsterId = String(monster?.battleId || monster?.id || monster?.dgmid || '');
     const verified = monsterId
       ? this.phaseDuelInstances.get(this._phaseDuelInstanceKey(areaKey, monsterId))
       : null;
-    if (!verified) return monster;
+    if (!verified?.phase || (verified.name && verified.name !== monster.name)) return monster;
+    if (monster.phase && monster.phase !== verified.phase) return monster;
     return {
       ...monster,
       phase: verified.phase,
+      phaseDamage: verified.waveDamage === monster.userDmg ? verified.phaseDamage : null,
       boss: false,
       bossEvidence: null,
       runtimePhase: true,
     };
   }
 
-  markPhaseDuel(areaKey, monsterId, phase = 3) {
+  // A singleton is a reason to check a page, never proof of a boss or duel.
+  async _discoverBattlePhases(areaKey, monsters, signal) {
+    const api = this.gameAPI;
+    if (!api?.getBattleConfig) return;
+    const counts = new Map();
+    const alive = monsters.filter(monster => !monster.dead && Number(monster.hp) > 0);
+    for (const monster of alive) {
+      const type = monsterTypeKey(monster.name);
+      counts.set(type, (counts.get(type) || 0) + 1);
+    }
+    const now = Date.now();
+    const candidates = [];
+    for (const monster of alive) {
+      const id = String(monster.battleId || monster.id || '');
+      if (monster.phase || !/^\d{1,30}$/.test(id)) continue;
+      const type = monsterTypeKey(monster.name);
+      if (!monster.boss && (counts.get(type) !== 1 || this.getRecord(areaKey, type)?.maxObservedCount > 1)) continue;
+      const key = this._phaseDuelInstanceKey(areaKey, id);
+      const previous = this.phaseDuelInstances.get(key);
+      if (previous && (!previous.name || previous.name === monster.name)
+        && previous.observedAt + (previous.phase ? 300_000 : 60_000) > now) continue;
+      candidates.push({ id, key, monster, checked: previous?.observedAt || 0 });
+    }
+    // Rotate through unobserved instances first. Do not fetch a whole wave of battles.
+    candidates.sort((a, b) => a.checked - b.checked);
+    for (const { id, key, monster } of candidates.slice(0, 4)) {
+      if (signal?.aborted || api !== this.gameAPI) return;
+      let battle;
+      try {
+        battle = await api.getBattleConfig(id);
+        if (String(battle?.battleCfg?.id) !== id) battle = null;
+      } catch (error) {
+        if (error.name === 'AbortError' || ['READ_ABORTED', 'CLOUDFLARE', 'AUTH_REQUIRED', 'SESSION_DESTROYED'].includes(error.code)) throw error;
+      }
+      if (signal?.aborted || api !== this.gameAPI) return;
+      const previous = this.phaseDuelInstances.get(key);
+      if (!battle && previous?.name === monster.name && previous.phase) {
+        previous.observedAt = now;
+        continue;
+      }
+      this.phaseDuelInstances.set(key, {
+        name: monster.name, observedAt: now, phase: verifiedBattlePhase(battle),
+        waveDamage: monster.userDmg, phaseDamage: battle?.phaseDamage ?? null,
+      });
+    }
+  }
+
+  markPhaseDuel(areaKey, monsterId, phase, battle = null) {
     const id = String(monsterId || '');
-    const phaseNumber = Math.max(1, Math.trunc(Number(phase) || 0));
-    if (!areaKey || !/^\d{1,30}$/.test(id) || phaseNumber < 1) return false;
-    this.phaseDuelInstances.set(this._phaseDuelInstanceKey(areaKey, id), {
+    const phaseNumber = Number(phase);
+    if (!areaKey || !/^\d{1,30}$/.test(id) || !Number.isSafeInteger(phaseNumber) || phaseNumber < 2) return false;
+    const key = this._phaseDuelInstanceKey(areaKey, id);
+    const previous = this.phaseDuelInstances.get(key);
+    this.phaseDuelInstances.set(key, {
+      ...(previous?.phase === phaseNumber ? previous : {}),
       phase: phaseNumber,
+      ...(battle ? { phaseDamage: battle.phaseDamage ?? null, waveDamage: battle.userDamage } : {}),
       observedAt: Date.now(),
     });
 
@@ -105,6 +162,7 @@ class MonsterCatalogService {
     this.liveAreaMonsters.set(areaKey, live.map(monster => {
       const currentId = String(monster?.battleId || monster?.id || monster?.dgmid || '');
       if (currentId !== id) return monster;
+      this.phaseDuelInstances.get(key).name = monster.name;
       monsterKey = monster.monsterKey || monsterTypeKey(monster.name);
       return this._withVerifiedPhase(areaKey, monster);
     }));
@@ -186,7 +244,7 @@ class MonsterCatalogService {
       lootDiscovery: false,
       directoryInstances: options.directoryInstances,
     });
-    return this._listGateAreaWithAccess(areaKey, { lootDiscovery: false, forceAccess: options.forceAccess === true });
+    return this._listGateAreaWithAccess(areaKey, { lootDiscovery: false, forceAccess: options.forceAccess === true, signal: options.signal });
   }
 
   async listLootableArea(areaKey, options = {}) {
@@ -198,7 +256,7 @@ class MonsterCatalogService {
     return this._listGateAreaWithAccess(areaKey, { lootDiscovery: true, forceAccess: options.forceAccess === true });
   }
 
-  async _listGateAreaWithAccess(areaKey, { lootDiscovery, forceAccess = false }) {
+  async _listGateAreaWithAccess(areaKey, { lootDiscovery, forceAccess = false, signal }) {
     const area = getMonsterArea(areaKey);
     if (!area) throw new Error('Unknown monster area');
     const access = this.areaAccessService
@@ -206,7 +264,7 @@ class MonsterCatalogService {
       : { available: true };
     if (access.available === false) return this.unavailableArea(areaKey, access);
     try {
-      const result = await this._listGateArea(areaKey, { lootDiscovery });
+      const result = await this._listGateArea(areaKey, { lootDiscovery, signal });
       this.areaAccessService?.markAvailable(area);
       return { ...result, availability: { available: true, verified: access.verified === true } };
     } catch (error) {
@@ -239,7 +297,7 @@ class MonsterCatalogService {
     return this.areaAccessService?.getAreaState(areaKey) || null;
   }
 
-  async _listGateArea(areaKey, { lootDiscovery }) {
+  async _listGateArea(areaKey, { lootDiscovery, signal }) {
     const area = getMonsterArea(areaKey);
     if (!area) throw new Error('Unknown monster area');
     if (!this.gameAPI) throw new Error('Game session not active');
@@ -268,6 +326,10 @@ class MonsterCatalogService {
       };
     } else {
       snapshot = await this._getGateLikeSnapshot(area, false);
+    }
+    if (!lootDiscovery) {
+      await this._discoverBattlePhases(areaKey, snapshot.monsters || [], signal);
+      signal?.throwIfAborted?.();
     }
     snapshot = {
       ...snapshot,
@@ -957,7 +1019,7 @@ class MonsterCatalogService {
       const key = monsterTypeKey(monster.key || monster.name);
       if (!key) continue;
       const existing = this.getRecord(areaKey, key);
-      const phase = Number(monster.phase) || Number(existing?.phase) || null;
+      const phase = monster.runtimePhase ? null : Number(monster.phase) || Number(existing?.phase) || null;
       const boss = phase ? false : Boolean(monster.boss);
       const bossEvidence = monster.bossEvidence || (boss ? 'legacy' : null);
       const maxObservedCount = Math.max(Number(existing?.maxObservedCount) || 0, Number(monster.maxObservedCount ?? monster.totalCount) || 0);
